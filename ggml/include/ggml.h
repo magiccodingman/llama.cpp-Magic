@@ -261,7 +261,11 @@ extern "C" {
         GGML_TYPE_Q2_0    = 42,
         GGML_TYPE_F8_E4M3 = 43,
         GGML_TYPE_PTQ1_0  = 143, // ternary, group 128
-        GGML_TYPE_COUNT   = 144,
+        GGML_TYPE_IQR2    = 144,
+        GGML_TYPE_IQR3    = 145,
+        GGML_TYPE_IQR5    = 146,
+        GGML_TYPE_QAD4    = 147,
+        GGML_TYPE_COUNT   = 148,
     };
 
     // [TAG_GGML_PREC]

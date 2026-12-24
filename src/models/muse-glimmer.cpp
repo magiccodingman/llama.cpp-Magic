@@ -93,6 +93,16 @@ llama_model_muse_glimmer::graph::graph(const llm_graph_params & params)
             auto [Qcur, Kcur, Vcur] = build_qkv(model.layers[il], cur,
                     n_embd_head, n_head, n_head_kv, il);
 
+            // RAD stores rotate-half Q/K rows. Reorder after the matmul so
+            // the tail-biting trellis stays intact across adjacent rows.
+            if (model.layers[il].wq->type >= GGML_TYPE_IQR2 && model.layers[il].wq->type <= GGML_TYPE_IQR5) {
+                auto interleave = [&](ggml_tensor * x) {
+                    auto * split = ggml_reshape_4d(ctx0, x, x->ne[0]/2, 2, x->ne[1], x->ne[2]);
+                    return ggml_cont_3d(ctx0, ggml_permute(ctx0, split, 1, 0, 2, 3), x->ne[0], x->ne[1], x->ne[2]);
+                };
+                Qcur = interleave(Qcur);
+                Kcur = interleave(Kcur);
+            }
             // QK-norm. attn_q_norm weight was synthesized at conversion to broadcast
             // qk_scale_factor across head_dim; attn_k_norm is identity (ones).
             Qcur = build_norm(Qcur, model.layers[il].attn_q_norm, NULL, LLM_NORM_RMS, il);

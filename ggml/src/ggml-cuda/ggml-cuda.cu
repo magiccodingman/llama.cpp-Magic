@@ -1993,6 +1993,8 @@ ggml_backend_buffer_type_t ggml_backend_cuda_host_buffer_type() {
 //    return buffer->buft->iface.get_name == ggml_backend_cuda_host_buffer_type_name;
 //}
 
+#include "iqr.cuh"
+
 static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct ggml_tensor * dst) {
     switch (dst->op) {
         case GGML_OP_ARGMAX:
@@ -2186,6 +2188,10 @@ static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct gg
             break;
         case GGML_OP_MUL_MAT:
         case GGML_OP_MUL_MAT_ID:
+            if (dst->src[0]->type >= GGML_TYPE_IQR2 && dst->src[0]->type <= GGML_TYPE_QAD4) {
+                ggml_cuda_iqr_mm(ctx, dst);
+                break;
+            }
             ggml_cuda_op_mul_mat(ctx, dst);
             break;
         case GGML_OP_OUT_PROD:
@@ -3671,6 +3677,11 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
             {
                 struct ggml_tensor * a = op->src[0];
                 struct ggml_tensor * b = op->src[1];
+                if (a->type >= GGML_TYPE_IQR2 && a->type <= GGML_TYPE_QAD4) {
+                    return op->op == GGML_OP_MUL_MAT && ggml_is_matrix(a) && ggml_is_matrix(b) &&
+                           b->type == GGML_TYPE_F32 && op->type == GGML_TYPE_F32 && b->nb[0] == 4 &&
+                           ggml_is_contiguous(a) && a->ne[1]%16 == 0 && b->ne[1] <= 65535;
+                }
                 if (a->nb[0] != ggml_element_size(a) || b->nb[0] != ggml_element_size(b)) {
                     return false; // TODO this could in principle be implemented though currently there is no use case.
                 }
