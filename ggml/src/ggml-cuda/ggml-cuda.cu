@@ -2188,7 +2188,7 @@ static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct gg
             break;
         case GGML_OP_MUL_MAT:
         case GGML_OP_MUL_MAT_ID:
-            if (dst->src[0]->type >= GGML_TYPE_IQR2 && dst->src[0]->type <= GGML_TYPE_QAD4) {
+            if (dst->src[0]->type >= GGML_TYPE_IQR2 && dst->src[0]->type <= GGML_TYPE_IQR4_BANK) {
                 ggml_cuda_iqr_mm(ctx, dst);
                 break;
             }
@@ -3677,7 +3677,12 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
             {
                 struct ggml_tensor * a = op->src[0];
                 struct ggml_tensor * b = op->src[1];
-                if (a->type >= GGML_TYPE_IQR2 && a->type <= GGML_TYPE_QAD4) {
+                if (a->type >= GGML_TYPE_IQR2 && a->type <= GGML_TYPE_IQR4_BANK) {
+                    if (a->type >= GGML_TYPE_IQR3_BANK) {
+                        return op->op == GGML_OP_MUL_MAT_ID && b->type == GGML_TYPE_F32 &&
+                               ggml_is_contiguous(a) && a->ne[1]%128 == 0 && b->nb[0] == 4 &&
+                               op->src[2]->ne[1] <= 65535;
+                    }
                     return op->op == GGML_OP_MUL_MAT && ggml_is_matrix(a) && ggml_is_matrix(b) &&
                            b->type == GGML_TYPE_F32 && op->type == GGML_TYPE_F32 && b->nb[0] == 4 &&
                            ggml_is_contiguous(a) && a->ne[1]%16 == 0 && b->ne[1] <= 65535;

@@ -863,6 +863,9 @@ llama_model_loader::llama_model_loader(
             case GGML_TYPE_TQ2_0:   ftype = LLAMA_FTYPE_MOSTLY_TQ2_0;   break;
             case GGML_TYPE_IQR2:
             case GGML_TYPE_IQR3:
+            case GGML_TYPE_IQR8:
+            case GGML_TYPE_IQR3_BANK:
+            case GGML_TYPE_IQR4_BANK:
             case GGML_TYPE_IQR5:    ftype = LLAMA_FTYPE_MOSTLY_IQR_V4; break;
             case GGML_TYPE_PTQ1_0:  ftype = LLAMA_FTYPE_MOSTLY_PTQ1_0;  break;
             case GGML_TYPE_IQ2_XXS: ftype = LLAMA_FTYPE_MOSTLY_IQ2_XXS; break;

@@ -265,7 +265,10 @@ extern "C" {
         GGML_TYPE_IQR3    = 145,
         GGML_TYPE_IQR5    = 146,
         GGML_TYPE_QAD4    = 147,
-        GGML_TYPE_COUNT   = 148,
+        GGML_TYPE_IQR8 = 148,
+        GGML_TYPE_IQR3_BANK = 149,
+        GGML_TYPE_IQR4_BANK = 150,
+        GGML_TYPE_COUNT   = 151,
     };
 
     // [TAG_GGML_PREC]
