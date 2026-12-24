@@ -5808,6 +5808,29 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
             {
                 VALIDATE_ROW_DATA_D_F16_IMPL(block_tq2_0, data, nb);
             } break;
+        case GGML_TYPE_IQR2:
+        case GGML_TYPE_IQR3:
+        case GGML_TYPE_IQR5:
+            for (size_t i = 0; i < nb; ++i) {
+                const uint8_t * p = (const uint8_t *) data + i*ggml_type_size(type);
+                float scale;
+                uint32_t run;
+                memcpy(&scale, p, 4);
+                memcpy(&run, p+4, 4);
+                if (!validate_float(scale, i) || run < 128 || run > 1024 || (run & (run-1))) {
+                    return false;
+                }
+            }
+            break;
+        case GGML_TYPE_QAD4:
+            for (size_t i = 0; i < nb; ++i) {
+                ggml_fp16_t coeff[2];
+                memcpy(coeff, (const uint8_t *) data + i*132, sizeof(coeff));
+                if (!validate_fp16(coeff[0], i) || !validate_fp16(coeff[1], i)) {
+                    return false;
+                }
+            }
+            break;
         case GGML_TYPE_PTQ1_0:
             {
                 VALIDATE_ROW_DATA_D_F16_IMPL(block_ptq1_0, data, nb);

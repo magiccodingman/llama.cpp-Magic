@@ -1358,12 +1358,19 @@ static void ggml_compute_forward_mul_mat_scale(
     }
 }
 
+#include "iqr.h"
+
 void ggml_compute_forward_mul_mat(
         const struct ggml_compute_params * params,
               struct ggml_tensor * dst) {
 
     const struct ggml_tensor * src0 = dst->src[0];
     const struct ggml_tensor * src1 = dst->src[1];
+
+    if (src0->type >= GGML_TYPE_IQR2 && src0->type <= GGML_TYPE_QAD4) {
+        ggml_iqr_mm(params, dst);
+        return;
+    }
 
     // the FWHT writes F32 only, a BF16 dst takes the general path
     const int32_t hint = ggml_get_op_params_i32(dst, 1);

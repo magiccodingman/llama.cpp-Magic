@@ -638,6 +638,19 @@ FILE * ggml_fopen(const char * fname, const char * mode) {
 
 }
 
+static void ggml_qad4_to_float(const void * data, float * y, int64_t n) {
+    const uint8_t * p = data;
+    for (int64_t i = 0; i < n; i += 256, p += 132) {
+        ggml_fp16_t coeff[2];
+        memcpy(coeff, p, sizeof(coeff));
+        const float scale = GGML_FP16_TO_FP32(coeff[0]);
+        const float offset = GGML_FP16_TO_FP32(coeff[1]);
+        for (int j = 0; j < 256; j++) {
+            y[i+j] = scale * (offset + ((p[4+j/2] >> (4*(j%2))) & 15));
+        }
+    }
+}
+
 static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
     [GGML_TYPE_I8] = {
         .type_name                = "i8",
@@ -942,6 +955,10 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
         .to_float                 = (ggml_to_float_t) dequantize_row_tq2_0,
         .from_float_ref           = (ggml_from_float_t) quantize_row_tq2_0_ref,
     },
+    [GGML_TYPE_QAD4] = { .type_name = "qad4", .blck_size = 256, .type_size = 132, .is_quantized = true, .to_float = ggml_qad4_to_float },
+    [GGML_TYPE_IQR2] = { .type_name = "iqr2", .blck_size = 128, .type_size = 40, .is_quantized = true },
+    [GGML_TYPE_IQR3] = { .type_name = "iqr3", .blck_size = 128, .type_size = 56, .is_quantized = true },
+    [GGML_TYPE_IQR5] = { .type_name = "iqr5", .blck_size = 128, .type_size = 88, .is_quantized = true },
     [GGML_TYPE_PTQ1_0] = {
         .type_name                = "ptq1_0",
         .blck_size                = QK_PTQ1_0,
