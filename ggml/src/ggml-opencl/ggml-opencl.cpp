@@ -1764,6 +1764,80 @@ static ggml_status ggml_backend_opencl_graph_compute(ggml_backend_t backend, ggm
 
 // The optimized gemm and gemv kernels are used for large matrices without batch.
 // tensor is the quantized weights matrix.
+static bool cl_iqr_op(const ggml_tensor * op) {
+    const auto * w = op->src[0];
+    const auto * x = op->src[1];
+    if (!w || !x || w->type < GGML_TYPE_IQR2 || w->type > GGML_TYPE_IQR4_BANK ||
+        op->type != GGML_TYPE_F32 || !ggml_is_contiguous(op) || !ggml_is_contiguous(w)) return false;
+    if (op->op == GGML_OP_GET_ROWS) {
+        return w->type == GGML_TYPE_QAD4 && ggml_is_matrix(w) && x->type == GGML_TYPE_I32 &&
+               ggml_is_vector(x) && ggml_is_contiguous(x);
+    }
+    if (x->type != GGML_TYPE_F32 || x->nb[0] != 4 || w->ne[1]%(w->type == GGML_TYPE_QAD4 ? 16 : 128) || w->ne[0]%128) return false;
+    if (w->type >= GGML_TYPE_IQR3_BANK) {
+        return op->op == GGML_OP_MUL_MAT_ID && op->src[2] && op->src[2]->type == GGML_TYPE_I32 &&
+               op->src[2]->nb[0] == 4 && ggml_is_matrix(op->src[2]) && w->ne[3] == 1 && x->ne[3] == 1;
+    }
+    return op->op == GGML_OP_MUL_MAT && ggml_is_matrix(w) && ggml_is_matrix(x);
+}
+
+static void cl_iqr_run(ggml_backend_t backend, ggml_tensor * dst) {
+    auto * ctx = (ggml_backend_opencl_context *) backend->context;
+    if (!ctx->iqr_mm) {
+#ifdef GGML_OPENCL_EMBED_KERNELS
+        const std::string src {
+            #include "iqr.cl.h"
+        };
+#else
+        const std::string src = read_file("iqr.cl");
+#endif
+        cl_program prog = build_program_from_source(ctx, src.c_str(), ctx->kernel_compile_opts);
+        cl_int err;
+        CL_CHECK((ctx->iqr_rotate = clCreateKernel(prog, "iqr_rotate", &err), err));
+        CL_CHECK((ctx->iqr_rows = clCreateKernel(prog, "iqr_rows", &err), err));
+        CL_CHECK((ctx->iqr_mm = clCreateKernel(prog, "iqr_mm", &err), err));
+        CL_CHECK(clReleaseProgram(prog));
+    }
+    auto * w = dst->src[0];
+    auto * x = dst->src[1];
+    auto * ids = dst->op == GGML_OP_MUL_MAT_ID ? dst->src[2] : nullptr;
+    cl_uint k = w->ne[0], n = w->ne[1], xs = x->ne[1], slots = dst->ne[1];
+    cl_uint bits = w->type == GGML_TYPE_QAD4 ? 0 : w->type == GGML_TYPE_IQR8 ? 8 :
+                   w->type == GGML_TYPE_IQR2 ? 2 : w->type == GGML_TYPE_IQR5 ? 5 :
+                   w->type == GGML_TYPE_IQR4_BANK ? 4 : 3;
+    cl_kernel kernel = ctx->iqr_rows;
+    cl_uint index = 0;
+    auto arg = [&](auto value) { CL_CHECK(clSetKernelArg(kernel, index++, sizeof(value), &value)); };
+    auto tensor = [&](ggml_tensor * t) {
+        auto * e = (ggml_tensor_extra_cl *) t->extra;
+        arg(e->data_device);
+        arg(cl_ulong(e->offset + t->view_offs));
+    };
+    size_t local[] = {128,1,1};
+    size_t global[] = {k,slots,1};
+    if (dst->op == GGML_OP_GET_ROWS) {
+        tensor(w); tensor(x); tensor(dst); arg(k); arg(n);
+    } else {
+        ctx->iqr_scratch.allocate(ctx->context, ggml_nelements(x)*sizeof(float));
+        if (bits) {
+            kernel = ctx->iqr_rotate;
+            tensor(x); arg(ctx->iqr_scratch.buffer); arg(cl_uint(x->nb[1])); arg(cl_uint(x->nb[2])); arg(k); arg(xs);
+            global[1] = ggml_nrows(x);
+            ctx->enqueue_ndrange_kernel(kernel, 3, global, local, dst);
+        }
+        kernel = ctx->iqr_mm;
+        index = 0;
+        tensor(w); tensor(x); tensor(dst); tensor(ids ? ids : x);
+        arg(ctx->iqr_scratch.buffer); arg(k); arg(n); arg(bits); arg(cl_uint(ids ? w->ne[2] : 0));
+        arg(slots); arg(xs); arg(cl_uint(x->nb[1])); arg(cl_uint(x->nb[2]));
+        arg(cl_uint(ids ? ids->nb[1] : 0)); arg(cl_ulong(ggml_nbytes(w)));
+        global[0] = n/16*128;
+        global[1] = slots;
+        global[2] = dst->ne[2];
+    }
+    ctx->enqueue_ndrange_kernel(kernel, 3, global, local, dst);
+}
+
 static bool ggml_opencl_supports_op(ggml_backend_dev_t dev, const struct ggml_tensor * op) {
     ggml_backend_opencl_device_context * dev_ctx     = (ggml_backend_opencl_device_context *)dev->context;
     ggml_backend_opencl_context *        backend_ctx = dev_ctx->backend_ctx;
@@ -1773,6 +1847,7 @@ static bool ggml_opencl_supports_op(ggml_backend_dev_t dev, const struct ggml_te
         return false;
     }
 
+    if (cl_iqr_op(op)) return true;
     switch (op->op) {
         case GGML_OP_NONE:
             return true;
@@ -2809,7 +2884,11 @@ struct ggml_backend_device_i ggml_backend_opencl_device_i = {
     /* .buffer_from_host_ptr = */ ggml_backend_opencl_device_buffer_from_ptr,
     /* .supports_op          = */ ggml_backend_opencl_device_supports_op,
     /* .supports_buft        = */ ggml_backend_opencl_device_supports_buft,
-    /* .offload_op           = */ NULL,
+    // A packed bank has a directory and cannot be sliced by expert stride.
+    // Allow the scheduler to stage the whole bank from host memory.
+    /* .offload_op           = */ [](ggml_backend_dev_t, const ggml_tensor * op) {
+        return op->op == GGML_OP_MUL_MAT_ID && cl_iqr_op(op);
+    },
     /* .event_new            = */ NULL,
     /* .event_free           = */ NULL,
     /* .event_synchronize    = */ NULL,
@@ -3050,6 +3129,10 @@ static void ggml_cl_nop(ggml_backend_t backend, const ggml_tensor * src0, const 
 }
 
 static bool ggml_cl_compute_forward(ggml_backend_t backend, struct ggml_tensor * tensor) {
+    if (cl_iqr_op(tensor)) {
+        cl_iqr_run(backend, tensor);
+        return true;
+    }
     ggml_cl_func_t func = nullptr;
 
     ggml_tensor * src0 = tensor->src[0];

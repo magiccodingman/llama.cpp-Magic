@@ -168,6 +168,16 @@ static enum ggml_status ggml_backend_cpu_graph_plan_compute(ggml_backend_t backe
 }
 
 static enum ggml_status ggml_backend_cpu_graph_compute(ggml_backend_t backend, struct ggml_cgraph * cgraph) {
+    if (getenv("GGML_REQUIRE_ACCELERATOR")) {
+        for (int i = 0; i < ggml_graph_n_nodes(cgraph); ++i) {
+            auto * t = ggml_graph_node(cgraph, i);
+            if (t->op == GGML_OP_MUL_MAT || t->op == GGML_OP_MUL_MAT_ID ||
+                (t->op == GGML_OP_GET_ROWS && t->src[0]->type >= GGML_TYPE_IQR2)) {
+                GGML_LOG_ERROR("Refusing host execution of %s %s\n", t->name, t->src[0]->name);
+                return GGML_STATUS_FAILED;
+            }
+        }
+    }
     struct ggml_backend_cpu_context * cpu_ctx = (struct ggml_backend_cpu_context *)backend->context;
 
     struct ggml_cplan cplan = ggml_graph_plan(cgraph, cpu_ctx->n_threads, cpu_ctx->threadpool);
@@ -423,6 +433,10 @@ static ggml_backend_buffer_t ggml_backend_cpu_device_buffer_from_host_ptr(ggml_b
 }
 
 static bool ggml_backend_cpu_device_supports_op(ggml_backend_dev_t dev, const struct ggml_tensor * op) {
+    // Keep activation-only products, including speculative selector scores, on the device.
+    if (op->op == GGML_OP_MUL_MAT && op->src[0]->op != GGML_OP_NONE && getenv("GGML_REQUIRE_ACCELERATOR")) {
+        return false;
+    }
     const struct ggml_tensor * src0 = op->src[0];
     const struct ggml_tensor * src1 = op->src[1];
 
