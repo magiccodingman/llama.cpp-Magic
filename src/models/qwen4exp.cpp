@@ -750,6 +750,21 @@ std::pair<ggml_tensor *, ggml_tensor *> llama_model_qwen4exp::graph::build_qkvz(
         cb(qkv_mixed, "linear_attn_qkv_mixed", il);
 
         ggml_tensor * z = ggml_view_2d(ctx0, qkvz, n_z, n_seq_tokens * n_seqs, qkvz->nb[1], ggml_row_size(qkvz->type, n_qkv));
+        // RAD keeps paired V heads together. Reorder the result, not the
+        // compressed rows: a 256-row trellis spans both 128-channel heads.
+        if (model.layers[il].wqkv_z->type == GGML_TYPE_IQR5) {
+            const int64_t tokens = n_seq_tokens*n_seqs;
+            auto reorder = [&](int64_t offset) {
+                auto * part = ggml_view_4d(ctx0, qkvz, 128, 2, 16, tokens,
+                    128*4, 256*4, qkvz->nb[1], offset*4);
+                return ggml_cont_2d(ctx0, ggml_permute(ctx0, part, 0, 2, 1, 3), n_z, tokens);
+            };
+            GGML_ASSERT(n_z == 4096 && n_qkv == 8192);
+            auto * qk = ggml_view_2d(ctx0, qkvz, n_qkv-n_z, tokens, qkvz->nb[1], 0);
+            auto * mixed = ggml_concat(ctx0, qk, reorder(n_qkv-n_z), 0);
+            qkv_mixed = ggml_reshape_3d(ctx0, mixed, n_qkv, n_seq_tokens, n_seqs);
+            z = reorder(n_qkv);
+        }
         cb(z, "z", il);
 
         return { qkv_mixed, z };

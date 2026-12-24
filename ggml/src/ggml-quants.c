@@ -5822,6 +5822,17 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
                 }
             }
             break;
+        case GGML_TYPE_IQR3_BANK:
+        case GGML_TYPE_IQR4_BANK:
+            // Expert offsets require tensor dimensions and are checked at dispatch.
+            break;
+        case GGML_TYPE_IQR8:
+            for (size_t i = 0; i < nb; i++) {
+                float scale;
+                memcpy(&scale, (const uint8_t *)data + 136*i, 4);
+                if (!validate_float(scale, i)) { return false; }
+            }
+            break;
         case GGML_TYPE_QAD4:
             for (size_t i = 0; i < nb; ++i) {
                 ggml_fp16_t coeff[2];

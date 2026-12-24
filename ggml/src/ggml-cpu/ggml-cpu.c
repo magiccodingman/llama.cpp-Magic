@@ -1367,7 +1367,7 @@ void ggml_compute_forward_mul_mat(
     const struct ggml_tensor * src0 = dst->src[0];
     const struct ggml_tensor * src1 = dst->src[1];
 
-    if (src0->type >= GGML_TYPE_IQR2 && src0->type <= GGML_TYPE_QAD4) {
+    if (src0->type >= GGML_TYPE_IQR2 && src0->type <= GGML_TYPE_IQR4_BANK) {
         ggml_iqr_mm(params, dst);
         return;
     }
@@ -2074,7 +2074,11 @@ static void ggml_compute_forward(struct ggml_compute_params * params, struct ggm
             } break;
         case GGML_OP_MUL_MAT_ID:
             {
-                ggml_compute_forward_mul_mat_id(params, tensor);
+                if (tensor->src[0]->type == GGML_TYPE_IQR3_BANK || tensor->src[0]->type == GGML_TYPE_IQR4_BANK) {
+                    ggml_iqr_mm(params, tensor);
+                } else {
+                    ggml_compute_forward_mul_mat_id(params, tensor);
+                }
             } break;
         case GGML_OP_OUT_PROD:
             {

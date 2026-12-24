@@ -7866,6 +7866,9 @@ class GGMLQuantizationType(IntEnum):
     IQR3 = 145
     IQR5 = 146
     QAD4 = 147
+    IQR4_BANK = 150
+    IQR3_BANK = 149
+    IQR8 = 148
 
 
 class ExpertGatingFuncType(IntEnum):
@@ -8128,6 +8131,9 @@ GGML_QUANT_SIZES: dict[GGMLQuantizationType, tuple[int, int]] = {
     GGMLQuantizationType.IQR2: (128, 40),
     GGMLQuantizationType.IQR3: (128, 56),
     GGMLQuantizationType.IQR5: (128, 88),
+    GGMLQuantizationType.IQR8: (128, 136),
+    GGMLQuantizationType.IQR3_BANK: (128, 56),
+    GGMLQuantizationType.IQR4_BANK: (128, 72),
     GGMLQuantizationType.QAD4: (256, 132),
     GGMLQuantizationType.PTQ1_0:  (128, 2 + 24 + 2),
 }
