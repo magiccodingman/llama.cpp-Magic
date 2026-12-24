@@ -3564,6 +3564,13 @@ ggml_status llama_context::graph_compute(
 bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor * src, ggml_tensor * dst, ggml_cgraph * graph, void * user_data) {
     auto * lctx = static_cast<llama_context *>(user_data);
 
+    // Packed IQR banks have variable-size records. Fixed-stride cache slots
+    // cannot represent them. Preserve the bank directory and its byte offsets.
+    const bool iqr = src->type == GGML_TYPE_IQR3_BANK || src->type == GGML_TYPE_IQR4_BANK;
+    if (iqr && (lctx->moe_cache || !src->data || !ggml_backend_buffer_is_host(src->buffer))) {
+        return false;
+    }
+
     // the slot maps of the MoE cache
     if (lctx->moe_cache && lctx->moe_cache->copy(backend, src, dst, graph)) {
         return true;
@@ -3593,7 +3600,7 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
     const int64_t n_expert    = src->ne[2];
     const size_t  expert_size = src->nb[2];
 
-    if (ids != st.ids || (int64_t) st.used.size() != n_expert) {
+    if (iqr || ids != st.ids || (int64_t) st.used.size() != n_expert) {
         st.ids_data.resize(ggml_nbytes(ids)/sizeof(int32_t));
         ggml_backend_tensor_get_async(backend, ids, st.ids_data.data(), 0, ggml_nbytes(ids));
         ggml_backend_synchronize(backend);
@@ -3608,6 +3615,28 @@ bool llama_context::sched_copy_experts(ggml_backend_t backend, const ggml_tensor
         }
 
         st.ids = ids;
+    }
+
+    if (iqr) {
+        const auto * data = static_cast<const uint8_t *>(src->data);
+        const size_t bytes = ggml_nbytes(src);
+        const size_t directory = 8*n_expert;
+        GGML_ASSERT(directory <= bytes && bytes <= ggml_nbytes(dst));
+        const size_t k = src->ne[0], rows = src->ne[1];
+        const size_t bits = src->type == GGML_TYPE_IQR3_BANK ? 3 : 4;
+        ggml_backend_tensor_set(dst, data, 0, directory);
+        for (int64_t i = 0; i < n_expert; ++i) {
+            if (!st.used[i]) {
+                continue;
+            }
+            uint32_t info[2];
+            memcpy(info, data + 8*i, sizeof(info));
+            const size_t off = info[0];
+            const size_t len = info[1] ? 2*k*rows : k/32 + (4+k*bits/8)*rows;
+            GGML_ASSERT(off >= directory && off <= bytes && len <= bytes-off);
+            ggml_backend_tensor_set(dst, data+off, off, len);
+        }
+        return true;
     }
 
     // group consecutive experts and copy them together
