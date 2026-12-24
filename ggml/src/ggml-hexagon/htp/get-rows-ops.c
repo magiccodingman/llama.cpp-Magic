@@ -458,7 +458,12 @@ static void get_rows_thread_tiled(const htp_thread_t * th, unsigned int nth, uns
                     get_rows_tiled_next_task, get_rows_tiled_push_in, get_rows_tiled_compute, get_rows_tiled_push_out);
 }
 
+#include "muse-iqr.h"
+
 int op_get_rows(struct htp_ops_context * octx) {
+    if (octx->src[0]->type == HTP_TYPE_QAD4) {
+        return muse_execute(octx, true);
+    }
     const struct htp_get_rows_kernel_params * kparams = (const struct htp_get_rows_kernel_params *) octx->kernel_params;
 
     const uint32_t ne00          = octx->src[0]->ne[0];

@@ -154,6 +154,10 @@ static inline uint32_t htp_tensor_get_row_size(int type, uint32_t ne00) {
         case HTP_TYPE_F16:
         case HTP_TYPE_BF16:   return ne00 * 2;
         case HTP_TYPE_F8_E4M3: return ne00;
+        case HTP_TYPE_IQR2:   return (ne00 / 128) * 40;
+        case HTP_TYPE_IQR3:   return (ne00 / 128) * 56;
+        case HTP_TYPE_IQR5:   return (ne00 / 128) * 88;
+        case HTP_TYPE_QAD4:   return (ne00 / 256) * 132;
         case HTP_TYPE_Q8_0:   return (ne00 / 32) * 34;
         case HTP_TYPE_Q4_0:
         case HTP_TYPE_IQ4_NL: return (ne00 / 32) * 18;
