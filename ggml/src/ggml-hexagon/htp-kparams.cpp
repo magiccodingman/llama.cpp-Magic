@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 
 #ifndef M_LOG2E
 #    define M_LOG2E 1.44269504088896340736
@@ -1409,6 +1410,31 @@ htp_opnode htp_mm_make_scale_opnode(
     return scale_node;
 }
 
+// Only enable with the matching custom DSP library. Vendor skels do not implement these types.
+static bool muse_enabled() {
+    const char * flag = std::getenv("GGML_HEXAGON_MUSE");
+    return flag && std::strcmp(flag, "1") == 0;
+}
+
+static bool muse_type(ggml_type type) {
+    return type >= GGML_TYPE_IQR2 && type <= GGML_TYPE_QAD4;
+}
+
+static bool solve_muse_mm(const ggml_hexagon_session * sess, const ggml_tensor * w, const ggml_tensor * x,
+                          const ggml_tensor * dst, htp_mm_kernel_params * kp) {
+    if (!muse_enabled() || dst->op != GGML_OP_MUL_MAT || x->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
+        !ggml_is_matrix(w) || !ggml_is_matrix(x) || !ggml_is_matrix(dst) || !ggml_is_contiguous(w) ||
+        !ggml_is_contiguous(x) || !ggml_is_contiguous(dst) || ggml_get_src_scale(dst, 0) ||
+        w->ne[0] != x->ne[0] || w->ne[1] != dst->ne[0] || x->ne[1] != dst->ne[1] ||
+        (w->type != GGML_TYPE_QAD4 && w->ne[1] % 128)) {
+        return false;
+    }
+    memset(kp, 0, sizeof(*kp));
+    kp->kernel_type = HTP_MM_KERNEL_HVX_MUSE;
+    kp->n_hvx = htp_session_n_hvx(sess);
+    return true;
+}
+
 static bool htp_kparams_solve_matmul(
     const struct ggml_hexagon_session * sess,
     const struct ggml_tensor * op,
@@ -1417,6 +1443,10 @@ static bool htp_kparams_solve_matmul(
     const struct ggml_tensor * src0 = op->src[0];
     const struct ggml_tensor * src1 = op->src[1];
     const struct ggml_tensor * dst  = op;
+
+    if (muse_type(src0->type)) {
+        return solve_muse_mm(sess, src0, src1, dst, kparams);
+    }
 
     if (!htp_matmul_check_types(src0, src1, dst)) {
         return false;
@@ -2149,6 +2179,14 @@ static bool htp_kparams_solve_repeat_get_rows(
     struct htp_get_rows_kernel_params * kparams
 ) {
     memset(kparams, 0, sizeof(*kparams));
+
+    if (src0->type == GGML_TYPE_QAD4 && muse_enabled() && dst->op == GGML_OP_GET_ROWS &&
+        src1->type == GGML_TYPE_I32 && dst->type == GGML_TYPE_F32 && ggml_is_matrix(src0) &&
+        ggml_is_vector(src1) && ggml_is_matrix(dst) && ggml_is_contiguous(src0) &&
+        ggml_is_contiguous(src1) && ggml_is_contiguous(dst) && dst->ne[0] == src0->ne[0] && dst->ne[1] == src1->ne[0]) {
+        kparams->n_hvx = htp_session_n_hvx(sess);
+        return true;
+    }
 
     if (src0->type != GGML_TYPE_F32  && src0->type != GGML_TYPE_F16 && src0->type != GGML_TYPE_BF16 && src0->type != GGML_TYPE_I32  &&
         src0->type != GGML_TYPE_Q1_0 && src0->type != GGML_TYPE_Q2_0 && src0->type != GGML_TYPE_Q4_0 && src0->type != GGML_TYPE_Q8_0 &&
@@ -6353,6 +6391,11 @@ static bool htp_kparams_solve_mm_node(
     const ggml_tensor * src0 = tmp.inputs.empty() ? nullptr : tmp.inputs[0];
     const ggml_tensor * src1 = tmp.inputs.size() > 1 ? tmp.inputs[1] : nullptr;
     const ggml_tensor * dst  = tmp.dst();
+
+    if (src0 && muse_type(src0->type)) {
+        return tmp.opcode == HTP_OP_MUL_MAT && tmp.inputs.size() == 2 &&
+               solve_muse_mm(sess, src0, src1, dst, tmp.kparams<htp_mm_kernel_params>());
+    }
 
     if (tmp.opcode == HTP_OP_MUL_MAT || tmp.opcode == HTP_OP_MUL_MAT_ID) {
         if (!htp_matmul_check_types(src0, src1, dst)) {

@@ -41,6 +41,10 @@ enum htp_data_type {
     HTP_TYPE_Q2_0    = 42,
     HTP_TYPE_F8_E4M3 = 43,
 
+    HTP_TYPE_IQR2 = 144,
+    HTP_TYPE_IQR3 = 145,
+    HTP_TYPE_IQR5 = 146,
+    HTP_TYPE_QAD4 = 147,
     HTP_TYPE_INVALID
 };
 

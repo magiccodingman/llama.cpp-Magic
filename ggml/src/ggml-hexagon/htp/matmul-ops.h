@@ -64,6 +64,7 @@ enum htp_mm_kernel_type {
 
     // HVX tiny-K batched path
     HTP_MM_KERNEL_HVX_SMALLK,
+    HTP_MM_KERNEL_HVX_MUSE,
 };
 
 static inline bool htp_mm_kernel_is_hmx_w8a8(int32_t kt) {

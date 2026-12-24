@@ -61,3 +61,32 @@ g++ -std=c++17 -Iggml/include tests/test-muse-iqr.cpp -Lbuild-iqr/bin -lggml -lg
 build-iqr/bin/test-muse-iqr
 build-iqr/bin/test-muse-iqr --gpu
 ```
+
+## Experimental Hexagon v73
+
+The opt-in path handles contiguous FP32 activations with IQR2/3/5 and QAD4
+matrix weights, plus QAD4 embedding lookup with int32 indices. It decodes
+the original packed format on DSP and shares weights across up to 16 tokens.
+It requires ordinary mapped buffers (no DMA64 extended addresses). This
+first implementation has no hardware accuracy or performance validation yet.
+
+Build both the host and the matching DSP library following
+[Windows Snapdragon setup](backend/snapdragon/windows.md). For the v73 target,
+build the CMake targets `htp-v73`, `ggml-hexagon` and `llama-server`.
+Windows requires a trusted catalog covering this particular DSP binary.
+The catalog bundled with GenieX covers only its own binaries. Do not enable
+the custom types with stock firmware libraries.
+
+Build the standalone test above against this build. With the matching
+library and catalog in ADSP_LIBRARY_PATH, run in PowerShell:
+
+```powershell
+$env:GGML_HEXAGON_DEVICES = 'HTP0:0'
+$env:GGML_HEXAGON_MUSE = '1'
+.\test-muse-iqr.exe --hexagon
+```
+
+The explicit device test has no CPU fallback. It checks trellis wraparound,
+QAD4 embedding lookup and a 17-token projection across a tile boundary.
+The environment switch enables operator support, but does not enforce
+device placement in llama-server. Check graph placement before benchmarking.

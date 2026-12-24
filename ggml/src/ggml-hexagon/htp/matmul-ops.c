@@ -1513,7 +1513,12 @@ static int hmx_mm_op_matmul(struct htp_ops_context * octx, const struct htp_mm_k
     return HTP_STATUS_OK;
 }
 
+#include "muse-iqr.h"
+
 int op_matmul(struct htp_ops_context * octx) {
+    if (octx->src[0]->type >= HTP_TYPE_IQR2 && octx->src[0]->type <= HTP_TYPE_QAD4) {
+        return muse_execute(octx, false);
+    }
     const struct htp_mm_kernel_params * kparams = (const struct htp_mm_kernel_params *) octx->kernel_params;
 
     if (kparams->kernel_type == HTP_MM_KERNEL_HVX_SMALLK) {
